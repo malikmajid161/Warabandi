@@ -1,0 +1,5 @@
+project-skill/
+skills/
+*.docx
+*.bat
+__pycache__/
