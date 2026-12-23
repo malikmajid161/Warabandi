@@ -795,6 +795,8 @@ import secrets
 import subprocess
 import shutil
 import webbrowser
+import sys
+import threading
 from waitress import create_server
 
 def start_demo():
@@ -809,10 +811,19 @@ def start_demo():
         subprocess.run(command + ["--initialize-insecure"], check=True)
 
     DB.update(port=3386, password=key.read_text().strip())
+    # Reuse our private database if it survived an app restart.
+    try:
+        existing = connect(with_db=False)
+        existing.close()
+        return None
+    except pymysql.err.OperationalError as error:
+        if error.args[0] != 2003:
+            raise
     init = folder / "startup.sql"
     init.write_text("ALTER USER 'root'@'localhost' IDENTIFIED BY '" + DB["password"] + "';")
     return subprocess.Popen(command + ["--bind-address=127.0.0.1", "--port=3386",
-                                       "--mysqlx=OFF", f"--init-file={init}"])
+                                       "--mysqlx=OFF", f"--init-file={init}"],
+                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
 
 # Cloudflare forwards the public hostname. Only direct local requests bypass login.
 if os.getenv("VERCEL") and not os.getenv("APP_PASSWORD"):
@@ -879,11 +890,25 @@ def require_login():
         return jsonify(error="Please sign in again."), 401
     return redirect("/login")
 
+def save_public_link(log_file, link_file):
+    """Cloudflare prints the temporary address to its log after connecting."""
+    for _ in range(120):
+        text = log_file.read_text(encoding="utf-8", errors="replace")
+        match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", text)
+        if match:
+            link_file.write_text(match.group(0) + "\n", encoding="utf-8")
+            print("Public link:", match.group(0), flush=True)
+            return
+        time.sleep(1)
+    link_file.write_text("Tunnel could not connect. Check tunnel.log and your internet connection.\n", encoding="utf-8")
+
+
 def main():
     url = "http://localhost:8000"
     server = create_server(app, host="127.0.0.1", port=8000)
     database = None
     tunnel = None
+    tunnel_log = None
     try:
         if "DB_HOST" not in os.environ:
             database = start_demo()
@@ -891,19 +916,44 @@ def main():
         print("Local:", url)
         if not os.getenv("NO_BROWSER"):
             webbrowser.open(url)
-        if shutil.which("cloudflared"):
-            print("Public login: faizan   Password:", password)
-            tunnel = subprocess.Popen(["cloudflared", "tunnel", "--url", url])
+        cloudflared = shutil.which("cloudflared")
+        if not cloudflared and os.name == "nt":
+            for directory in (Path(os.environ["ProgramFiles"]) / "cloudflared",
+                              Path(os.environ.get("ProgramFiles(x86)", os.environ["ProgramFiles"])) / "cloudflared"):
+                candidate = directory / "cloudflared.exe"
+                if candidate.exists():
+                    cloudflared = str(candidate)
+                    break
+        if cloudflared:
+            print("Public login:", username)
+            folder = Path(os.getenv("LOCALAPPDATA", str(Path.home() / ".local" / "share"))) / "Warabandi"
+            folder.mkdir(parents=True, exist_ok=True)
+            log_file = folder / "tunnel.log"
+            link_file = folder / "public-link.txt"
+            link_file.write_text("Tunnel is starting. Check this file again in a minute.\n", encoding="utf-8")
+            tunnel_log = log_file.open("w", encoding="utf-8")
+            tunnel = subprocess.Popen([cloudflared, "tunnel", "--url", url],
+                                      stdout=tunnel_log, stderr=subprocess.STDOUT,
+                                      creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            threading.Thread(target=save_public_link, args=(log_file, link_file), daemon=True).start()
         else:
             print("Local only. Install tunnel with: winget install Cloudflare.cloudflared")
         server.run()
     finally:
         if tunnel:
             tunnel.terminate()
+            tunnel.wait(timeout=15)
+        if tunnel_log:
+            tunnel_log.close()
         if database and database.poll() is None:
             with connect(False).cursor() as cursor:
                 cursor.execute("SHUTDOWN")
             database.wait(timeout=20)
 
 if __name__ == "__main__":
+    # pythonw.exe starts without a terminal when Windows signs in.
+    if sys.stdout is None or sys.stderr is None:
+        folder = Path(os.environ["LOCALAPPDATA"]) / "Warabandi"
+        folder.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = (folder / "app.log").open("a", encoding="utf-8", buffering=1)
     main()
