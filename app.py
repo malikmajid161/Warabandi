@@ -237,7 +237,7 @@ def value_error(e):
 
 @app.before_request
 def guard_writes():
-    if READ_ONLY and request.method != "GET" and request.path != "/api/sql":
+    if READ_ONLY and request.method != "GET" and request.path not in ("/api/sql", "/login"):
         return jsonify(error="This deployment is read-only.", kind="input"), 403
 
 
@@ -815,6 +815,8 @@ def start_demo():
                                        "--mysqlx=OFF", f"--init-file={init}"])
 
 # Cloudflare forwards the public hostname. Only direct local requests bypass login.
+if os.getenv("VERCEL") and not os.getenv("APP_PASSWORD"):
+    raise RuntimeError("Set APP_PASSWORD in Vercel environment variables.")
 password = os.getenv("APP_PASSWORD", "1234@")
 username = os.getenv("APP_USERNAME", "faizan")
 
@@ -870,6 +872,8 @@ def require_login():
     if not os.getenv("VERCEL") and request.host in ("localhost:8000", "127.0.0.1:8000") and "CF-Ray" not in request.headers:
         return
     if session.get("logged_in"):
+        if os.getenv("VERCEL") and not os.getenv("DB_HOST") and request.path.startswith("/api/"):
+            return jsonify(error="Hosted MySQL is not configured. Contact the project owner.", kind="configuration"), 503
         return
     if request.path.startswith("/api/"):
         return jsonify(error="Please sign in again."), 401
