@@ -17,6 +17,7 @@ import os
 import re
 import ssl
 import time
+import json
 
 import pymysql
 import pymysql.cursors
@@ -24,13 +25,18 @@ from flask import Flask, jsonify, request, send_from_directory, session, redirec
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 SQL_FILE = os.path.join(BASE, "db", "warabandi.sql")
+LOCAL_DB_FILE = os.path.join(os.getenv("LOCALAPPDATA", os.path.expanduser("~/.local/share")), "Warabandi", "database.json")
+LOCAL_DB = {}
+if not os.getenv("VERCEL") and os.path.isfile(LOCAL_DB_FILE):
+    with open(LOCAL_DB_FILE, encoding="utf-8") as config_file:
+        LOCAL_DB = json.load(config_file)
 
 DB = dict(
-    host=os.getenv("DB_HOST", "127.0.0.1"),
-    port=int(os.getenv("DB_PORT", "3306")),
-    user=os.getenv("DB_USER", "root"),
-    password=os.getenv("DB_PASSWORD", ""),
-    name=os.getenv("DB_NAME", "warabandi"),
+    host=os.getenv("DB_HOST", LOCAL_DB.get("host", "127.0.0.1")),
+    port=int(os.getenv("DB_PORT", LOCAL_DB.get("port", 3306))),
+    user=os.getenv("DB_USER", LOCAL_DB.get("user", "root")),
+    password=os.getenv("DB_PASSWORD", LOCAL_DB.get("password", "")),
+    name=os.getenv("DB_NAME", LOCAL_DB.get("name", "warabandi")),
 )
 READ_ONLY = os.getenv("READ_ONLY", "0") == "1"
 ALLOW_RESET = os.getenv("ALLOW_RESET", "0") == "1"
@@ -910,7 +916,7 @@ def main():
     tunnel = None
     tunnel_log = None
     try:
-        if "DB_HOST" not in os.environ:
+        if "DB_HOST" not in os.environ and not LOCAL_DB:
             database = start_demo()
         ensure_schema()
         print("Local:", url)

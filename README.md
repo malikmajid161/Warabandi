@@ -16,6 +16,8 @@ Data and the session key are stored under `%LOCALAPPDATA%/Warabandi`, outside th
 
 If you already have a MySQL server, set DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME in your terminal before running the batch file. The user must have permission to create the original tables, triggers, stored procedures and views. Import the SQL only into a dedicated project database.
 
+This PC is configured to use the same `warabandi` database that Workbench opens on port 3306. Its private connection settings are stored in `%LOCALAPPDATA%/Warabandi/database.json`, outside the ZIP and Git repository. Explicit DB_* environment variables override those settings. On another PC without this settings file, the launcher uses its separate local demo database on port 3386. For a classroom demonstration, add a farmer on the website and run `SELECT id, registration_no, full_name FROM warabandi.farmer ORDER BY id DESC;` in Workbench. Rerun the query after each website change; an existing result grid does not update automatically. The test record `WEB-DEMO-001` / `Website Demo Farmer` was added through the website API and verified in Workbench.
+
 ## Files
 
 - app.py: Flask routes, MySQL queries, authentication and local startup.
